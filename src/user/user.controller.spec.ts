@@ -27,7 +27,11 @@ describe('UserController (unit)', () => {
   });
 
   it('should call create on service', async () => {
-    const dto: CreateUserDto = { email: 'a', password: 'p', rol: 'USER' } as any;
+    const dto: CreateUserDto = {
+      email: 'a',
+      password: 'p',
+      rol: 'USER',
+    } as any;
     const returned = new UserEntity({ id: 1, ...dto } as any);
     service.create!.mockResolvedValue(returned);
 
@@ -44,7 +48,7 @@ describe('UserController (unit)', () => {
 
   it('should call update and pass id', async () => {
     const dto: UpdateUserDto = { email: 'b' } as any;
-    const updated = new UserEntity({ id: 2, ...dto } as any);
+    const updated = new UserEntity({ ...dto, id: 2 } as any);
     service.update!.mockResolvedValue(updated);
     expect(await controller.update(2, dto)).toBe(updated);
     expect(service.update).toHaveBeenCalledWith(2, { ...dto, id: 2 });

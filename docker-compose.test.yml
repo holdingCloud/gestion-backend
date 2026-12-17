@@ -1,0 +1,37 @@
+# Infraestructura efímera para tests de integración y e2e.
+# Datos en tmpfs (se pierden al bajar) y puertos distintos a los de desarrollo
+# para no chocar con docker-compose.yml.
+#
+#   npm run test:infra:up     # levanta y espera healthchecks
+#   npm run test:infra:down   # baja y borra todo
+name: gestion-backend-test
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gsys_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - 55432:5432
+    tmpfs:
+      - /var/lib/postgresql/data
+    # Durabilidad desactivada: más rápido y da igual en tests.
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "gsys_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis-test:
+    image: redis:7-alpine
+    ports:
+      - 56379:6379
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

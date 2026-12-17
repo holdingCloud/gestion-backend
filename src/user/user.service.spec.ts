@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UserService } from './user.service';
 import { UserRepository } from './user.repository';
+import { RedisService } from 'src/redis/redis.service';
 import { UserEntity } from './entities/user.entity';
 import { UserNotFoundException } from './exceptions';
 import * as bcrypt from 'bcrypt';
@@ -10,7 +11,7 @@ jest.mock('bcrypt', () => ({
   hash: jest.fn(),
 }));
 
-const mockedBcrypt = bcrypt as jest.Mocked<typeof bcrypt>;
+const mockedBcrypt = bcrypt;
 
 // helper type for the fake repository
 type RepoMock = Partial<Record<keyof UserRepository, jest.Mock>>;
@@ -33,6 +34,14 @@ describe('UserService (unit)', () => {
       providers: [
         UserService,
         { provide: UserRepository, useValue: repo },
+        {
+          provide: RedisService,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn(),
+            del: jest.fn(),
+          },
+        },
       ],
     }).compile();
 
@@ -51,7 +60,7 @@ describe('UserService (unit)', () => {
 
     it('hashes the password and returns an entity', async () => {
       const dto = { email: 'a@b.com', password: 'plain', rol: 'USER' } as any;
-      const saved = { id: 1, ...dto, password: 'hashed' } as any;
+      const saved = { id: 1, ...dto, password: 'hashed' };
       repo.create!.mockResolvedValue(saved);
 
       const result = await service.create(dto);
@@ -84,7 +93,9 @@ describe('UserService (unit)', () => {
 
     it('throws when not found', async () => {
       repo.findOne!.mockResolvedValue(null);
-      await expect(service.findOne(99)).rejects.toBeInstanceOf(UserNotFoundException);
+      await expect(service.findOne(99)).rejects.toBeInstanceOf(
+        UserNotFoundException,
+      );
     });
   });
 

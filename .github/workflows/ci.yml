@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, production, main]
+  push:
+    branches: [develop, production]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Misma versión mayor que la imagen de producción (Dockerfile: node:20-bookworm-slim).
+  NODE_VERSION: '20'
+
+jobs:
+  quality:
+    name: Typecheck y lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+
+      - name: Typecheck (src + test)
+        run: npx tsc --noEmit -p tsconfig.json
+
+      # El código existente en src/ todavía tiene cientos de errores de lint, así que
+      # por ahora el lint obligatorio cubre solo los tests y el código nuevo del harness.
+      # Ampliar la lista a medida que se limpien módulos.
+      - name: Lint (tests y harness)
+        run: npx eslint "test/**/*.ts" "src/**/*.spec.ts" src/app.setup.ts
+
+  test:
+    name: Tests (unit + integración + e2e) y cobertura
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      # Puertos iguales a docker-compose.test.yml → .env.test funciona sin cambios.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: gsys_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gsys_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+      postgres-shadow:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: gsys_shadow_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d gsys_shadow_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+
+      # Falla si schema.prisma tiene cambios sin migración (o al revés).
+      - name: Drift entre schema.prisma y migraciones
+        run: >-
+          npx prisma migrate diff
+          --from-migrations prisma/migrations
+          --to-schema-datamodel prisma/schema.prisma
+          --shadow-database-url postgresql://postgres:postgres@localhost:55433/gsys_shadow_test
+          --exit-code
+
+      # Corre los 3 proyectos de Jest y aplica los umbrales de jest.config.js.
+      # Las migraciones se aplican en el globalSetup del harness.
+      - name: Tests con cobertura
+        run: npm run test:cov -- --ci --coverageReporters=text-summary --coverageReporters=lcov
+
+      - name: Subir reporte de cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 14
+
+  docker:
+    name: Build de imagen Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Solo verifica que la imagen de producción compile; no publica nada.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
